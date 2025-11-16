@@ -2,7 +2,6 @@
 .venv/
 .venv
 node_modules
-model
 tokenizer
 model/model.safetensors
 .vscode
