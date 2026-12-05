@@ -9,6 +9,8 @@ My high school teaches a set of eight grammatical errors known as Megablunders: 
 
 This repository contains: 
 - A fine-tuned BERT model (in /model) capable of identifying these 9 errors
+  - `model.ipynb` is the original version; `model_v2.ipynb` switches to DeBERTa-v3, fixes overfitting, and evaluates on a held-out test set
+- A synthetic data generator (in /data_gen) that inserts each Megablunder into correct sentences using rules based on a dependency parse
 - A simple FastAPI service (in /server) that allows the model to return predictions
 - A Vite app (in /website) that provides a UI for which the model can be accessed
 
