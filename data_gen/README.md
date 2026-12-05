@@ -41,10 +41,10 @@ pip install -r requirements.txt
 python -m spacy download en_core_web_sm
 ```
 
-On Kaggle with internet on, using Wikipedia as the source:
+With Simple English Wikipedia as the source (its short, plain sentences are closer to worksheet sentences than regular Wikipedia's):
 
 ```bash
-python generate.py --hf wikimedia/wikipedia --hf-config 20231101.en \
+python generate.py --hf wikimedia/wikipedia --hf-config 20231101.simple \
     --per-class 1000 --out synthetic.csv --review review.csv
 ```
 
@@ -54,7 +54,7 @@ From any plain-text file (one paragraph per line):
 python generate.py --input corpus.txt --per-class 1000 --out synthetic.csv --review review.csv
 ```
 
-`--max-minutes 40` stops after 40 minutes even if some classes (usually DM) aren't full. `--spacy-model en_core_web_trf` (after `python -m spacy download en_core_web_trf`) parses more accurately, so fewer rules misfire, but it's much slower without a GPU.
+Source sentences are limited to 8–30 words (`--min-words`, `--max-words`); the real worksheet sentences are 9–35 words, median 21. `--max-minutes 40` stops after 40 minutes even if some classes (usually DM) aren't full. `--spacy-model en_core_web_trf` (after `python -m spacy download en_core_web_trf`) parses more accurately, so fewer rules misfire, but it's much slower without a GPU.
 
 ## Questions from the Megablunder Problem Creator
 

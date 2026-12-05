@@ -1,1 +1,9 @@
 @import "tailwindcss";
+
+/* loading screen: the wave on top of the rising tide drifts sideways */
+@keyframes drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.wave { animation: drift 4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .wave { animation: none; } }

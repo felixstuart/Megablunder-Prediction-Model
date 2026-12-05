@@ -156,9 +156,14 @@ def span_text(doc, start, end, lower_first=False):
     return out
 
 
+# Length limits for source sentences, in words. The real worksheet sentences are
+# 9 to 35 words (median 21), so very long Wikipedia sentences are skipped.
+MIN_WORDS, MAX_WORDS = 8, 30
+
+
 def is_clean(span):
     txt = span.text.strip()
-    if not txt or not (8 <= words(span) <= 40):
+    if not txt or not (MIN_WORDS <= words(span) <= MAX_WORDS):
         return False
     if not txt[0].isupper() or not txt.endswith(".") or not txt.isascii():
         return False
@@ -759,6 +764,7 @@ def pick(cands, rule_counts, rng, per_class):
 
 
 def main():
+    global MIN_WORDS, MAX_WORDS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--input", nargs="*", default=[], help="plain-text files, one paragraph per line")
     ap.add_argument("--hf", help="Hugging Face dataset name, e.g. wikimedia/wikipedia")
@@ -771,11 +777,15 @@ def main():
     ap.add_argument("--max-paragraphs", type=int, default=None)
     ap.add_argument("--max-minutes", type=float, default=None,
                     help="stop after this long even if some classes aren't full (DM fills slowest)")
+    ap.add_argument("--min-words", type=int, default=MIN_WORDS, help="shortest source sentence to use")
+    ap.add_argument("--max-words", type=int, default=MAX_WORDS,
+                    help="longest source sentence to use (joined pairs are capped at 40 words)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", required=True)
     ap.add_argument("--review", help="also write a CSV sample for hand checking")
     ap.add_argument("--review-per-rule", type=int, default=15)
     args = ap.parse_args()
+    MIN_WORDS, MAX_WORDS = args.min_words, args.max_words
     if not args.input and not args.hf:
         ap.error("give --input files or --hf dataset")
 
