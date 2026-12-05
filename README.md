@@ -1,14 +1,14 @@
 # Megablunder Classifier 
 
 
-![](./Demo.mov)
+![Typing a sentence into the Megablunder Classifier, which labels it CASE](docs/demo.gif)
 
 ## Description
 
 My high school teaches a set of eight grammatical errors known as Megablunders: pronoun reference (PR), sentence fragments (FRAG), pronoun case (CASE), dangling modifiers (DM), misplaced modifiers (MM), pronoun agreement (AGREE), run-on sentences (ROS), and parallelism (PAR). 
 
 This repository contains: 
-- A fine-tuned BERT model (in /model) capable of identifying these 9 errors
+- A fine-tuned BERT model (in /model) capable of identifying these 8 errors
 - A simple FastAPI service (in /server) that allows the model to return predictions
 - A Vite app (in /website) that provides a UI for which the model can be accessed
 
