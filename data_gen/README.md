@@ -56,6 +56,19 @@ python generate.py --input corpus.txt --per-class 1000 --out synthetic.csv --rev
 
 `--max-minutes 40` stops after 40 minutes even if some classes (usually DM) aren't full. `--spacy-model en_core_web_trf` (after `python -m spacy download en_core_web_trf`) parses more accurately, so fewer rules misfire, but it's much slower without a GPU.
 
+## Questions from the Megablunder Problem Creator
+
+`problem_creator.py` is a second source of training data. [Isaac Wu's Megablunder Problem Creator](https://github.com/isaacwu2000/Megablunder-Problem-Creator) uses Gemini to write SAT-style Megablunder questions: a sentence with four underlined parts and an answer letter. Its `problems/all_problems.csv` has about 570 AI-written questions, roughly 60 per error type, in the same long, formal style as the hard test set. The hard test set is that repo's hand-written examples.
+
+The script strips the underlining and letters and keeps the error type as the label. It leaves out the hand-written questions so the hard set stays unseen, and `--exclude` removes anything that is also in your real data:
+
+```bash
+git clone --depth 1 https://github.com/isaacwu2000/Megablunder-Problem-Creator pc
+python problem_creator.py --input pc/problems/all_problems.csv --out problem_creator.csv --exclude ../megablunders.csv
+```
+
+The questions aren't copied into this repository, because that repo has no license. Answer (A) means "no error in the underlined parts", so a few `NONE` rows have an error somewhere that wasn't underlined. Those rows get the rule `pc_none`, and putting it in `DROP_RULES` removes them.
+
 ## Checking the output
 
 `--review review.csv` writes up to 15 random rows per rule with an empty `ok` column. Fill in `y`/`n`. A rule that gets many `n`s goes into `DROP_RULES` in `model/model_v2.ipynb`, which removes all of its rows without regenerating.
