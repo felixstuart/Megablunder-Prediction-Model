@@ -54,7 +54,7 @@ From any plain-text file (one paragraph per line):
 python generate.py --input corpus.txt --per-class 1000 --out synthetic.csv --review review.csv
 ```
 
-`--spacy-model en_core_web_trf` (after `python -m spacy download en_core_web_trf`) parses more accurately, so fewer rules misfire, but it's much slower without a GPU.
+`--max-minutes 40` stops after 40 minutes even if some classes (usually DM) aren't full. `--spacy-model en_core_web_trf` (after `python -m spacy download en_core_web_trf`) parses more accurately, so fewer rules misfire, but it's much slower without a GPU.
 
 ## Checking the output
 

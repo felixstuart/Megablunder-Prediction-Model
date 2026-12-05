@@ -25,6 +25,7 @@ import csv
 import random
 import re
 import sys
+import time
 from collections import Counter, defaultdict
 
 import spacy
@@ -768,6 +769,8 @@ def main():
                     help="en_core_web_sm is fast; en_core_web_trf parses more accurately")
     ap.add_argument("--per-class", type=int, default=1000)
     ap.add_argument("--max-paragraphs", type=int, default=None)
+    ap.add_argument("--max-minutes", type=float, default=None,
+                    help="stop after this long even if some classes aren't full (DM fills slowest)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", required=True)
     ap.add_argument("--review", help="also write a CSV sample for hand checking")
@@ -792,6 +795,7 @@ def main():
         rule_counts[rule] += 1
         return True
 
+    t0 = time.time()
     for doc in nlp.pipe(iter_paragraphs(args), batch_size=64):
         n_par += 1
         sents = list(doc.sents)
@@ -827,6 +831,9 @@ def main():
         if all(counts[l] >= args.per_class for l in LABELS):
             break
         if args.max_paragraphs and n_par >= args.max_paragraphs:
+            break
+        if args.max_minutes and time.time() - t0 > args.max_minutes * 60:
+            print(f"Time limit reached after {n_par} paragraphs", file=sys.stderr)
             break
 
     rng.shuffle(rows)
