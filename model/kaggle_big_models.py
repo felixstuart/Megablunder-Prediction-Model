@@ -9,7 +9,12 @@ input). It:
 3. exports each to ONNX and makes two compressed copies for the browser:
    8-bit (model_quantized.onnx) and 4-bit weights with 8-bit embeddings
    (model_q4.onnx), and
-4. scores every version on the same real test sentences and hard sentences.
+4. scores every version on the same real test sentences and hard sentences, and
+5. distils the best DeBERTa (the teacher) into ELECTRA-small (the student,
+   ~14 MB in the browser): the student learns the teacher's full probability
+   spread over the 9 labels, on 3x more generated sentences than the teacher
+   saw. An ELECTRA-small trained on the same data without the teacher is the
+   comparison.
 
 Results go to /kaggle/working/results.json; the browser-ready models to
 /kaggle/working/onnx_<model>/.
@@ -48,7 +53,11 @@ REAL = next(p for p in glob.glob("/kaggle/input/**/*.csv", recursive=True)
 print("Real data:", REAL)
 
 sh(f"python repo/data_gen/generate.py --hf wikimedia/wikipedia --hf-config 20231101.simple "
-   f"--per-class 1000 --max-minutes 30 --out {W}/synthetic.csv")
+   f"--per-class 3000 --max-minutes 45 --out {W}/synthetic_big.csv")
+# the teachers train on 1000 per class; the student also gets the rest, labelled by the teacher
+_big = pd.read_csv(f"{W}/synthetic_big.csv")
+_big.groupby("label", group_keys=False).apply(lambda g: g.sample(min(len(g), 1000), random_state=42)) \
+    .to_csv(f"{W}/synthetic.csv", index=False)
 sh(f"python repo/data_gen/problem_creator.py --input problem_creator/problems/all_problems.csv "
    f"--out {W}/problem_creator.csv --exclude {REAL}")
 
@@ -99,9 +108,14 @@ for name, (model_id, lr, batch) in MODELS.items():
                 .replace('"../exports/tokenizer"', repr(out + "/tokenizer")), ns)
 
     labels = ns["LABELS"]
+    split = {k: ns[k] for k in ("real_train", "real_val", "real_test", "hard_texts", "hard_gold", "LABELS",
+                                "label2id", "id2label", "build_training_set", "train_df")}
+    val_f1 = f1_score(ns["real_val"]["label"], ns["predict"](list(ns["real_val"]["text"])), labels=labels,
+                      average="macro", zero_division=0)
     test_texts, test_gold = list(ns["real_test"]["text"]), list(ns["real_test"]["label"])
     hard_texts, hard_gold = list(ns["hard_texts"]), list(ns["hard_gold"])
     row = {"run": name, "train_minutes": round((time.time() - t0) / 60, 1),
+           "val_f1": val_f1,
            "pytorch": {"test": scores(test_gold, ns["test_preds"], labels),
                        "hard": scores(hard_gold, ns["hard_preds"], labels)}}
 
@@ -138,12 +152,131 @@ for name, (model_id, lr, batch) in MODELS.items():
                         "test": scores(test_gold, onnx_predict(path, tok, test_texts, id2label), labels),
                         "hard": scores(hard_gold, onnx_predict(path, tok, hard_texts, id2label), labels)}
     os.remove(fp32)  # too big to keep around; the compressed copies are what a browser would use
-    shutil.rmtree(out, ignore_errors=True)
+    row["_out"], row["_split"] = out, split
 
+    results.append(row)
+    save = lambda: json.dump([{k: v for k, v in r.items() if not k.startswith("_")} for r in results],
+                             open(f"{W}/results.json", "w"), indent=1)
+    save()
+    print(json.dumps({k: v for k, v in results[-1].items() if not k.startswith("_")}, indent=1), flush=True)
+
+# ---------------------------------------------------------------- distillation
+import torch.nn.functional as F  # noqa: E402
+from transformers import (AutoModelForSequenceClassification, DataCollatorWithPadding,  # noqa: E402
+                          EarlyStoppingCallback, Trainer, TrainingArguments)
+from datasets import Dataset  # noqa: E402
+
+teacher_row = max(results, key=lambda r: r["val_f1"])
+print(f"\nTeacher: {teacher_row['run']} (validation macro F1 {teacher_row['val_f1']:.3f})", flush=True)
+S = teacher_row["_split"]
+LABELS, label2id, id2label = S["LABELS"], S["label2id"], S["id2label"]
+for r in results:
+    if r is not teacher_row:
+        shutil.rmtree(r["_out"], ignore_errors=True)
+
+ttok = AutoTokenizer.from_pretrained(teacher_row["_out"] + "/tokenizer")
+teacher = AutoModelForSequenceClassification.from_pretrained(teacher_row["_out"] + "/model").cuda().half().eval()
+
+
+@torch.no_grad()
+def teacher_logits(texts):
+    out = []
+    for i in range(0, len(texts), 64):
+        enc = ttok(texts[i:i + 64], padding=True, truncation=True, max_length=192, return_tensors="pt").to("cuda")
+        out.append(teacher(**enc).logits.float().cpu())
+    return torch.cat(out).numpy()
+
+
+# student's training pool: real (x3) + all generated sentences + Problem Creator, minus anything in the test data
+held_out = set(S["real_val"]["text"]) | set(S["real_test"]["text"]) | set(S["hard_texts"])
+pool = pd.concat([S["real_train"]] * 3 + [pd.read_csv(f"{W}/synthetic_big.csv"), pd.read_csv(f"{W}/problem_creator.csv")],
+                 ignore_index=True)[["text", "label"]]
+pool = pool[~pool["text"].isin(held_out)].sample(frac=1, random_state=42).reset_index(drop=True)
+pool_logits = teacher_logits(list(pool["text"]))
+agree = (pool_logits.argmax(1) == pool["label"].map(label2id).values).mean()
+print(f"Student pool: {len(pool)} sentences; teacher agrees with the given label on {agree:.1%}", flush=True)
+del teacher
+gc.collect()
+torch.cuda.empty_cache()
+
+STUDENT = "google/electra-small-discriminator"
+stok = AutoTokenizer.from_pretrained(STUDENT)
+T, ALPHA = 2.0, 0.7   # softening temperature; weight on matching the teacher vs. the given label
+
+
+def encode(df, logits=None):
+    d = {"text": list(df["text"]), "labels": [label2id[x] for x in df["label"]]}
+    if logits is not None:
+        d["teacher"] = [list(map(float, x)) for x in logits]
+    ds = Dataset.from_dict(d)
+    return ds.map(lambda b: stok(b["text"], truncation=True, max_length=192), batched=True, remove_columns=["text"])
+
+
+class Collator(DataCollatorWithPadding):
+    def __call__(self, features):
+        teach = [f.pop("teacher") for f in features] if "teacher" in features[0] else None
+        batch = super().__call__(features)
+        if teach is not None:
+            batch["teacher"] = torch.tensor(teach)
+        return batch
+
+
+class DistilTrainer(Trainer):
+    def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
+        teach = inputs.pop("teacher", None)
+        out = model(**inputs)
+        loss = out.loss
+        if teach is not None:
+            kl = F.kl_div(F.log_softmax(out.logits / T, -1), F.softmax(teach.to(out.logits) / T, -1),
+                          reduction="batchmean") * T * T
+            loss = ALPHA * kl + (1 - ALPHA) * out.loss
+        return (loss, out) if return_outputs else loss
+
+
+def metrics(p):
+    pred = p.predictions.argmax(-1)
+    return {"accuracy": accuracy_score(p.label_ids, pred),
+            "macro_f1": f1_score(p.label_ids, pred, average="macro", zero_division=0)}
+
+
+def train_student(name, distil):
+    torch.manual_seed(42)
+    model = AutoModelForSequenceClassification.from_pretrained(STUDENT, num_labels=len(LABELS),
+                                                               id2label=id2label, label2id=label2id)
+    steps = int(np.ceil(len(pool) / 32))
+    args = TrainingArguments(output_dir=f"student-{name}", eval_strategy="epoch", save_strategy="epoch",
+                             learning_rate=1e-4, per_device_train_batch_size=32, per_device_eval_batch_size=64,
+                             num_train_epochs=10, warmup_steps=steps, weight_decay=0.01, fp16=True,
+                             load_best_model_at_end=True, metric_for_best_model="macro_f1", save_total_limit=1,
+                             remove_unused_columns=False, report_to=[], seed=42)
+    tr = DistilTrainer(model=model, args=args, train_dataset=encode(pool, pool_logits if distil else None),
+                       eval_dataset=encode(S["real_val"]), data_collator=Collator(stok), compute_metrics=metrics,
+                       callbacks=[EarlyStoppingCallback(early_stopping_patience=3)])
+    tr.train()
+    out = f"{W}/student_{name}"
+    tr.save_model(out)
+    stok.save_pretrained(out)
+    shutil.rmtree(f"student-{name}", ignore_errors=True)
+    onnx_out = f"{W}/onnx_student_{name}"
+    sh(f"python repo/model/export_onnx.py --model {out} --out {onnx_out}")
+    os.remove(f"{onnx_out}/onnx/model.onnx")
+    q8 = f"{onnx_out}/onnx/model_quantized.onnx"
+    tok = AutoTokenizer.from_pretrained(onnx_out)
+    test_texts, test_gold = list(S["real_test"]["text"]), list(S["real_test"]["label"])
+    hard_texts, hard_gold = list(S["hard_texts"]), list(S["hard_gold"])
+    row = {"run": f"electra_small_{name}", "onnx_q8": {
+        "mb": mb(q8),
+        "test": scores(test_gold, onnx_predict(q8, tok, test_texts, id2label), LABELS),
+        "hard": scores(hard_gold, onnx_predict(q8, tok, hard_texts, id2label), LABELS)}}
     print(json.dumps(row, indent=1), flush=True)
     results.append(row)
-    json.dump(results, open(f"{W}/results.json", "w"), indent=1)
+    save()
+
+
+train_student("no_teacher", distil=False)
+train_student("distilled", distil=True)
 
 print("\nSUMMARY")
 for r in results:
-    print(r["run"], {k: (v["test"]["acc"], v["hard"]["acc"], v.get("mb")) for k, v in r.items() if isinstance(v, dict)})
+    print(r["run"], {k: (round(v["test"]["acc"], 3), round(v["hard"]["acc"], 3), v.get("mb"))
+                     for k, v in r.items() if isinstance(v, dict) and "test" in v})
