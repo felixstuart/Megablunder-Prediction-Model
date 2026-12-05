@@ -410,6 +410,11 @@ def par_rules(span, rng):
             continue
         items = [t] + conj
         last = items[-1]
+        if t.dep_ in ("amod", "compound"):
+            continue
+        after = span.doc[last.i + 1] if last.i + 1 < span.end else None
+        if after is not None and after.pos_ in ("NOUN", "PROPN"):
+            continue  # "a strengthening and stabilizing influence": adjectives, not actions
         if all(is_gerund(x) for x in items):
             lem = verb_lemma(last)
             if lem:
@@ -453,7 +458,8 @@ def mm_rules(span, rng):
             if (t.lower_, nxt) in FIXED_LIMITER_PHRASES or t.lower_ == "even" and t.head.tag_ in ("JJR", "RBR"):
                 continue
             v = clause_verb(t)
-            if v is not None and v.i < t.i - 1 and v.lemma_ != "be" and not has_child(v, "expl"):
+            if (v is not None and v.i < t.i - 1 and v.lemma_ != "be" and not has_child(v, "expl")
+                    and not any(x.is_punct for x in span.doc[v.i:t.i])):
                 e = Edit(span).delete(t.i, t.i + 1).insert_before(v.i, lower_tok(t))
                 out.append((e.render(), "mm_limiting"))
 
@@ -554,6 +560,8 @@ def dm_rules(span, rng):
     else:
         obj_text = span_text(doc, a, b, lower_first=True)
     plural = o.tag_ in ("NNS", "NNPS") or o.lower_ in ("them", "us") or has_child(o, "conj")
+    if root.lemma_ in ("have", "get", "lack", "want", "need"):
+        return []  # no sensible passive: "stronger enforcement must be had"
     vbn = inflect(root.lemma_, "VBN")
     if not vbn:
         return []
@@ -641,8 +649,20 @@ def iter_paragraphs(args):
 # Main loop
 # --------------------------------------------------------------------------
 
-def pick(cands, rule_counts, rng):
+# Easy rules that are capped at this share of their class, so the harder
+# versions of the same error (which the hard test set is full of) get room.
+RULE_CAPS = {
+    "agree_sv_simple": 0.35,
+    "case_compound_subject": 0.5,
+    "frag_no_verb": 0.35,
+    "mm_prep_moved": 0.5,
+}
+
+
+def pick(cands, rule_counts, rng, per_class):
     """Prefer the least-used rule so one easy rule can't dominate a class."""
+    cands = [c for c in cands
+             if rule_counts[c[1]] < RULE_CAPS.get(c[1], 1.0) * per_class]
     if not cands:
         return None
     rng.shuffle(cands)
@@ -698,14 +718,14 @@ def main():
                 if counts[label] >= args.per_class:
                     continue
                 try:
-                    c = pick(SENTENCE_RULES[label](s, rng), rule_counts, rng)
+                    c = pick(SENTENCE_RULES[label](s, rng), rule_counts, rng, args.per_class)
                 except Exception as exc:  # a strange parse should never kill the run
                     print(f"[warn] {label} rule failed on: {src!r}: {exc}", file=sys.stderr)
                     continue
                 if c:
                     add(c[0], label, c[1], src)
             if counts["ROS"] < args.per_class and k + 1 < len(sents):
-                c = pick(ros_rules(s, sents[k + 1], rng), rule_counts, rng)
+                c = pick(ros_rules(s, sents[k + 1], rng), rule_counts, rng, args.per_class)
                 if c:
                     add(c[0], "ROS", c[1], src + " " + sents[k + 1].text.strip())
             if counts["NONE"] < args.per_class:
