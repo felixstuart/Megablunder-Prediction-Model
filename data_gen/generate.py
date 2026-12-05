@@ -39,7 +39,7 @@ SUBORDINATORS = {
     "because", "although", "though", "while", "since", "when", "whenever",
     "if", "unless", "after", "before", "until", "whereas", "once", "as",
 }
-FIXED_LIMITER_PHRASES = {("just", "as"), ("even", "if"), ("even", "though"),
+FIXED_LIMITER_PHRASES = {("just", "the"), ("just", "plain"), ("just", "as"), ("even", "if"), ("even", "though"),
                          ("even", "when"), ("even", "as"), ("even", "so"), ("only", "if")}
 LIMITERS = {"only", "just", "almost", "nearly", "merely", "even", "hardly",
             "scarcely", "barely", "simply"}
@@ -179,22 +179,45 @@ def has_child(tok, *deps):
 # ROS: run-on sentences (comma splices and fused sentences)
 # --------------------------------------------------------------------------
 
-def ros_rules(s1, s2, rng):
-    if s2 is None or not is_clean(s2) or words(s1) + words(s2) > 45:
-        return []
+def ros_pair(s1, s2):
+    """The two halves of a candidate run-on, or None if the pair doesn't fit."""
+    if s2 is None or not is_clean(s2) or words(s1) + words(s2) > 40:
+        return None
     f = s2[0]
     if f.dep_ == "cc" or f.pos_ in ("CCONJ", "SCONJ") or f.lower_ in CONJ_ADVERBS \
             or f.lower_ in ROS_BAD_START:
-        return []
+        return None
     a = s1.text.strip()[:-1]
     b = s2.text.strip()
-    b = lower_tok(f) + b[len(f.text):]
+    return a, lower_tok(f) + b[len(f.text):]
+
+
+def ros_rules(s1, s2, rng):
+    pair = ros_pair(s1, s2)
+    if pair is None:
+        return []
+    a, b = pair
     adv = rng.choice(CONJ_ADVERBS)
     splice = f"{a}, then {b}" if adv == "then" else f"{a}, {adv}, {b}"
     return [
         (f"{a}, {b}", "ros_comma_splice"),
         (f"{a} {b}", "ros_fused"),
         (splice, "ros_adverb_splice"),
+    ]
+
+
+def ros_contrast_rules(s1, s2, rng):
+    """Correctly joined versions of the same pairs, labelled NONE, so the model
+    has to learn the punctuation rule instead of keying on transition words."""
+    pair = ros_pair(s1, s2)
+    if pair is None:
+        return []
+    a, b = pair
+    adv = rng.choice([w for w in CONJ_ADVERBS if w != "then"])
+    return [
+        (f"{a}; {adv}, {b}", "none_semicolon_join"),
+        (f"{a}; {b}", "none_semicolon_join"),
+        (f"{a}, and {b}", "none_conjunction_join"),
     ]
 
 
@@ -224,8 +247,10 @@ def frag_rules(span, rng):
         mark = [c for c in kids if c.dep_ == "mark" and c.lower_ in SUBORDINATORS]
         subj = [c for c in kids if c.dep_ in ("nsubj", "nsubjpass")]
         piece = doc[a:b]
-        if words(piece) < 4:
+        if words(piece) < 4 or len(list(t.subtree)) != b - a:
             continue
+        if [x for x in piece if not x.is_punct][-1].pos_ == "AUX":
+            continue  # "Though the debt is."
         if mark and subj and piece[0].i == mark[0].i:
             out.append((as_sentence(doc, a, b), "frag_subordinate"))
         elif not mark and not subj and t.tag_ in ("VBG", "VBN") and piece[0].i == t.i:
@@ -240,7 +265,7 @@ def frag_rules(span, rng):
             if words(doc[a:b]) >= 5:
                 out.append((as_sentence(doc, a, b), "frag_relative"))
         if (root.pos_ == "VERB" and root.tag_ in ("VBD", "VBZ", "VBP")
-                and not has_child(root, "aux", "auxpass", "neg")):
+                and not has_child(root, "aux", "auxpass", "neg", "conj")):
             ing = inflect(root.lemma_, "VBG")
             if ing:
                 out.append((Edit(span).replace(root.i, ing).render(), "frag_no_verb"))
@@ -296,12 +321,14 @@ def case_rules(span, rng):
 
         if t.dep_ == "nsubj" and lw in NOM2ACC:
             v = t.head
-            if lw in ("we", "they") or number_neutral_verb(v):
+            if lw == "they":
+                continue  # "they" often means things; "their allies and them" would be nonsense
+            if lw == "we" or number_neutral_verb(v):
                 filler = rng.choice(COMPOUND_FILLERS[lw])
                 acc = NOM2ACC[lw]
                 phrase = f"{acc} and {filler}" if rng.random() < 0.6 else f"{filler} and {acc}"
                 out.append((Edit(span).replace(t.i, phrase).render(), "case_compound_subject"))
-        elif t.dep_ in ("dobj", "pobj", "dative") and lw in ACC2NOM:
+        elif t.dep_ in ("dobj", "pobj", "dative") and lw in ACC2NOM and lw != "them":
             nom = ACC2NOM[lw]
             if lw == "me" and t.dep_ == "pobj" and rng.random() < 0.4:
                 phrase = "you and I"
@@ -352,6 +379,9 @@ def agree_rules(span, rng):
         if not new or new.lower() == tok.lower_:
             continue
         if expl and v.lemma_ == "be":
+            attr = [c for c in v.children if c.dep_ in ("attr", "nsubj") and c.lower_ in AMBIGUOUS_NUMBER]
+            if attr:
+                continue
             out.append((Edit(span).replace(tok.i, new).render(), "agree_there"))
             continue
         if not subjects:
@@ -374,13 +404,19 @@ def agree_rules(span, rng):
     for t in span:
         if t.tag_ != "PRP$":
             continue
+        if t.i == span.start:
+            continue  # its antecedent is in an earlier sentence
         if t.lower_ == "its":
+            # "their" must not have a plural noun it could correctly point to
+            if any(n.tag_ in ("NNS", "NNPS") or n.lower_ in ("they", "we") for n in span if n.i < t.i):
+                continue
             out.append((Edit(span).replace(t.i, "their").render(), "agree_pronoun_its"))
         elif t.lower_ == "their":
             # needs a plural common noun earlier in the sentence as antecedent
             earlier = [n for n in span if n.i < t.i and n.tag_ == "NNS"]
             people = [n for n in span if n.i < t.i and n.lower_ in ("they", "we", "people")]
-            if earlier and not people:
+            singular = [n for n in span if n.i < t.i and n.tag_ in ("NN", "NNP")]
+            if earlier and not people and not singular:
                 out.append((Edit(span).replace(t.i, "its").render(), "agree_pronoun_their"))
     return out
 
@@ -415,7 +451,8 @@ def par_rules(span, rng):
         after = span.doc[last.i + 1] if last.i + 1 < span.end else None
         if after is not None and after.pos_ in ("NOUN", "PROPN"):
             continue  # "a strengthening and stabilizing influence": adjectives, not actions
-        if all(is_gerund(x) for x in items):
+        if all(x.tag_ == "VBG" for x in items) and not any(
+                has_child(x, "aux", "auxpass") for x in items):
             lem = verb_lemma(last)
             if lem:
                 out.append((Edit(span).replace(last.i, f"to {lem}").render(), "par_gerund_to_inf"))
@@ -452,6 +489,8 @@ def mm_rules(span, rng):
     out = []
     doc = span.doc
     for t in span:
+        if t.tag_ == "JJ":
+            continue  # "a more just system": just = fair
         if (t.lower_ in LIMITERS and t.dep_ in ("advmod", "quantmod", "npadvmod")
                 and t.head.pos_ in ("NUM", "NOUN", "PROPN", "ADJ", "ADV", "ADP", "DET", "PRON")):
             nxt = span.doc[t.i + 1].lower_ if t.i + 1 < span.end else ""
@@ -473,7 +512,7 @@ def mm_rules(span, rng):
     if len(after_root) < 3 or after_root[-1].pos_ not in ("NOUN", "PROPN"):
         return out
     for s in (c for c in root.children if c.dep_ == "nsubj" and c.pos_ in ("NOUN", "PROPN")):
-        if has_child(s, "conj", "cc"):
+        if any(x.dep_ in ("conj", "cc") for x in s.subtree):
             continue
         for c in s.children:
             if c.i <= s.i:
@@ -484,6 +523,8 @@ def mm_rules(span, rng):
             if len(list(c.subtree)) != b - a:
                 continue
             phrase = span_text(doc, a, b)
+            if "," in phrase:
+                continue
             if c.dep_ == "prep" and c.lower_ not in ("of",):
                 rule = "mm_prep_moved"
             elif c.dep_ == "relcl" and doc[a].lower_ in ("that", "which", "who", "whom", "whose"):
@@ -543,6 +584,10 @@ def dm_rules(span, rng):
         return []
     s, o = subj[0], obj[0]
     oa, ob = subtree(opener)
+    if any(x.tag_ == "PRP$" or x.dep_ == "poss" for x in span.doc[oa:ob]):
+        return []  # "By continuing to surpass her levels": 'her' would lose its antecedent
+    if any(c.dep_ == "conj" and c.pos_ in ("NOUN", "PROPN") for c in root.children):
+        return []  # a compound object the parser hung on the verb: number would be wrong
     # nothing else may sit before the verb except the opener, its comma,
     # the subject and the auxiliary
     sa, sb = subtree(s)
@@ -586,10 +631,17 @@ def dm_rules(span, rng):
 # --------------------------------------------------------------------------
 
 def pr_rules(span, rng):
+    """A subject pronoun in a later clause with two or more possible
+    antecedents: "When the truck hit the car, it was damaged." Only subjects
+    are replaced, so the sentence stays grammatical and doesn't end in "it."."""
     out = []
     nouns = [t for t in span if t.pos_ == "NOUN" and t.tag_ in ("NN", "NNS")]
     for n in nouns:
-        if n.dep_ not in ("nsubj", "nsubjpass", "dobj"):
+        if n.dep_ not in ("nsubj", "nsubjpass"):
+            continue
+        # the main-clause subject only counts when a clause comes before it
+        # ("When the truck hit the car, it ..."), so earlier nouns are candidates
+        if n.head == span.root and not any(x.dep_ in ("advcl", "ccomp") for x in span if x.i < n.i):
             continue
         if any(c.i > n.i for c in n.children):
             continue
@@ -597,20 +649,53 @@ def pr_rules(span, rng):
                    for c in n.children):
             continue
         a = n.left_edge.i
-        cands = {m.lemma_ for m in nouns if m.i < a and m.tag_ == n.tag_}
+        if a == span.start:
+            continue
+        cands = {m.lemma_ for m in nouns if m.i < a and m.tag_ == n.tag_ and m.lemma_ != n.lemma_}
         if len(cands) < 2:
             continue
         first = min(m.i for m in nouns if m.i < a and m.tag_ == n.tag_)
         if not any(x.pos_ in ("VERB", "AUX") for x in span.doc[first:a]):
             continue
-        plural = n.tag_ == "NNS"
-        if n.dep_ == "dobj":
-            pron = "them" if plural else "it"
-        else:
-            pron = "they" if plural else "it"
+        pron = "they" if n.tag_ == "NNS" else "it"
         e = Edit(span).delete(a, n.i).replace(n.i, pron)
-        out.append((e.render(), "pr_ambiguous"))
+        out.append((e.render(), "pr_ambiguous_subject"))
     return out
+
+
+# Nouns that sum up the previous clause ("This decision ..."). Dropping one
+# leaves a vague "this"/"which"; dropping an actor ("This Government ...")
+# would leave nonsense instead.
+SUMMARY_NOUNS = {
+    "decision", "change", "increase", "decrease", "rise", "decline", "drop", "cut",
+    "problem", "situation", "trend", "fact", "approach", "development", "action",
+    "step", "effort", "failure", "success", "shift", "growth", "reduction", "loss",
+    "process", "result", "practice", "condition", "delay", "idea", "move", "measure",
+    "policy", "arrangement", "agreement", "expansion", "improvement", "gain", "outcome",
+    "pattern", "tendency", "difference", "imbalance", "gap", "shortage", "surplus",
+    "deficit", "conflict", "crisis", "event", "experience", "progress", "achievement",
+}
+
+
+def pr_pair_rules(s1, s2, rng):
+    """Vague 'this' / 'which' pointing at a whole idea, built from two sentences
+    where the second opens with "This decision ...": the noun is dropped so the
+    pronoun refers to nothing in particular."""
+    if s2 is None or not is_clean(s2) or words(s1) + words(s2) > 40:
+        return []
+    root = s2.root
+    subj = [c for c in root.children if c.dep_ in ("nsubj", "nsubjpass")]
+    if not subj:
+        return []
+    n = subj[0]
+    det = [c for c in n.children if c.dep_ == "det" and c.lower_ == "this"]
+    if not det or det[0].i != s2.start or n.left_edge.i != s2.start or any(c.i > n.i for c in n.children):
+        return []
+    if n.tag_ != "NN" or n.lemma_ not in SUMMARY_NOUNS or any(t.lemma_ == n.lemma_ for t in s1):
+        return []  # the noun is named in the first sentence, so the pronoun isn't vague
+    rest = span_text(s2.doc, n.i + 1, s2.end)
+    a = s1.text.strip()[:-1]
+    return [(f"{a}, which {rest}", "pr_vague_which"), (f"{a}, and this {rest}", "pr_vague_this")]
 
 
 SENTENCE_RULES = {
@@ -652,6 +737,9 @@ def iter_paragraphs(args):
 # Easy rules that are capped at this share of their class, so the harder
 # versions of the same error (which the hard test set is full of) get room.
 RULE_CAPS = {
+    "ros_adverb_splice": 0.25,
+    "none_semicolon_join": 0.15,
+    "none_conjunction_join": 0.1,
     "agree_sv_simple": 0.35,
     "case_compound_subject": 0.5,
     "frag_no_verb": 0.35,
@@ -724,10 +812,14 @@ def main():
                     continue
                 if c:
                     add(c[0], label, c[1], src)
-            if counts["ROS"] < args.per_class and k + 1 < len(sents):
-                c = pick(ros_rules(s, sents[k + 1], rng), rule_counts, rng, args.per_class)
+            nxt = sents[k + 1] if k + 1 < len(sents) else None
+            pair_src = src + " " + nxt.text.strip() if nxt is not None else ""
+            for label, fn in (("ROS", ros_rules), ("PR", pr_pair_rules), ("NONE", ros_contrast_rules)):
+                if nxt is None or counts[label] >= args.per_class:
+                    continue
+                c = pick(fn(s, nxt, rng), rule_counts, rng, args.per_class)
                 if c:
-                    add(c[0], "ROS", c[1], src + " " + sents[k + 1].text.strip())
+                    add(c[0], label, c[1], pair_src)
             if counts["NONE"] < args.per_class:
                 add(src, "NONE", "none_original", "")
         if n_par % 2000 == 0:

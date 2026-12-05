@@ -8,7 +8,7 @@ The original sentence is also kept as a `NONE` example. The model then sees the 
 
 | Label | Rule (`rule` column) | What it does |
 |---|---|---|
-| ROS | `ros_comma_splice`, `ros_fused`, `ros_adverb_splice` | Joins two neighbouring sentences with a comma, with nothing, or with ", however," |
+| ROS | `ros_comma_splice`, `ros_fused`, `ros_adverb_splice` | Joins two short neighbouring sentences with a comma, with nothing, or with ", however," |
 | FRAG | `frag_subordinate` | Pulls out a dependent clause on its own: "Because the budget was cut." |
 | | `frag_participle` | Pulls out a participle phrase: "Making demands on the economy." |
 | | `frag_relative` | Keeps only the subject and its modifiers: "The budget which I shall submit to you." |
@@ -25,7 +25,12 @@ The original sentence is also kept as a `NONE` example. The model then sees the 
 | MM | `mm_limiting` | Moves only/almost/nearly/just in front of the verb: "ate only two" → "only ate two" |
 | | `mm_prep_moved`, `mm_relcl_moved` | Moves a phrase describing the subject to the end, next to the wrong noun: "The war in Vietnam is not like other wars" → "The war is not like other wars in Vietnam" |
 | DM | `dm_passive` | Opening modifier + main clause made passive, so the doer disappears: "To speed justice, I propose an increase" → "To speed justice, an increase is proposed" |
-| PR | `pr_ambiguous` | Replaces a "the ..." noun phrase with it/they/them when two or more earlier nouns could be its antecedent |
+| PR | `pr_ambiguous_subject` | Replaces the subject of a later clause with it/they when two or more earlier nouns could be its antecedent: "When the truck hit the car, it was damaged" |
+| | `pr_vague_this`, `pr_vague_which` | Joins two sentences where the second opens with a summing-up noun ("This decision ...") and drops the noun: "..., which angered voters" |
+| NONE | `none_original` | The untouched source sentence |
+| | `none_semicolon_join`, `none_conjunction_join` | The same sentence pairs the ROS rules use, joined *correctly* ("; however,", "; ", ", and"), so the model can't treat every transition word or long two-clause sentence as a run-on |
+
+Some rules are capped at a share of their class (`RULE_CAPS` in `generate.py`) so that easy variants, like a verb flipped right next to its subject, don't crowd out the harder ones the hard test set is full of.
 
 DM is the rarest: it needs a sentence that opens with a modifier and has a simple active main clause. Expect far fewer DM rows than the other classes unless the corpus is large.
 
@@ -55,4 +60,4 @@ python generate.py --input corpus.txt --per-class 1000 --out synthetic.csv --rev
 
 `--review review.csv` writes up to 15 random rows per rule with an empty `ok` column. Fill in `y`/`n`. A rule that gets many `n`s goes into `DROP_RULES` in `model/model_v2.ipynb`, which removes all of its rows without regenerating.
 
-`review_sample.csv` is a first sample generated from US State of the Union addresses (public domain), useful for checking the rules before a full run. The source text has some OCR typos ("respon sibility", "whi ch"), which Wikipedia won't have.
+`review_sample.csv` is a first sample generated from US State of the Union addresses (public domain), useful for checking the rules before a full run. It was reviewed once; the rules that produced bad sentences were fixed or tightened (see the git history). The source text has some OCR typos ("respon sibility", "whi ch"), which Wikipedia won't have.
