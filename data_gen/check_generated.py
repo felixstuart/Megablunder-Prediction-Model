@@ -8,8 +8,11 @@ and each correct sentence with what it might be mistaken for:
 A sentence is dropped when:
 - the wrong words aren't in it, or the correction is the same sentence
 - the correction changes words far from the marked error (so the error is
-  probably somewhere else, or the sentence has two)
-- the correction rewrites more than half of the sentence
+  probably somewhere else, or the sentence has two), or rewrites more than
+  half of the sentence
+- for a misplaced modifier, the correction does more than move words; for a
+  dangling modifier, it changes the dangling phrase (the fix belongs in the
+  main clause)
 - it is a near-copy of a real or hard-set sentence, or of another generated one
 
 These checks catch the problem found in the ChatGPT rewrites in the real data:
@@ -25,13 +28,12 @@ import json
 import random
 import re
 import sys
+from collections import Counter
 
 import pandas as pd
 
 LABELS = ["AGREE", "DM", "MM", "ROS", "PR", "PAR", "FRAG", "CASE", "NONE"]
 WINDOW = 4  # words a change may be from the marked error
-# DM is fixed by rewriting the main clause, not the dangling phrase itself
-NO_LOCALITY = {"DM"}
 
 
 def words(s):
@@ -57,11 +59,19 @@ def check(row):
     if not fixed or norm(fixed) == norm(text):
         return "correction is the same sentence"
     a, b = words(text), words(fixed)
+    if label == "DM":
+        # fixed by rewriting the main clause: the dangling phrase itself stays
+        return None if error in fixed else "DM correction changes the dangling phrase"
+    if label == "MM":
+        # fixed by moving the modifier: the same words, give or take two, in another order
+        wa = Counter(w.lower() for w in a if w.isalnum())
+        wb = Counter(w.lower() for w in b if w.isalnum())
+        return None if sum(((wa - wb) + (wb - wa)).values()) <= 2 else "MM correction does more than move words"
     ops = [op for op in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes() if op[0] != "equal"]
     changed = sum(max(i2 - i1, j2 - j1) for _, i1, i2, j1, j2 in ops)
     if changed > 0.5 * len(a):
         return "correction rewrites most of the sentence"
-    if label not in NO_LOCALITY:
+    if label != "FRAG":  # a fragment is often fixed at its end, far from where it starts
         start = len(words(text[:text.index(error)]))
         end = start + len(words(error))
         for _, i1, i2, _, _ in ops:
