@@ -44,6 +44,14 @@ def norm(s):
     return " ".join(w.lower() for w in words(s))
 
 
+def near_copy(a, b):
+    """True if two normalised sentences are near-copies of each other."""
+    wa, wb = set(a.split()), set(b.split())
+    if len(wa & wb) < 0.5 * min(len(wa), len(wb)):  # cheap test first: most pairs share few words
+        return False
+    return difflib.SequenceMatcher(a=a, b=b, autojunk=False).ratio() > 0.8
+
+
 def check(row):
     """Return None if the row is fine, else the reason it is dropped."""
     label, text = row.get("label"), str(row.get("text", "")).strip()
@@ -104,7 +112,7 @@ def main():
         reason = check(r)
         if reason is None:
             n = norm(r["text"])
-            if any(difflib.SequenceMatcher(a=n, b=o, autojunk=False).ratio() > 0.8 for o in others + seen):
+            if any(near_copy(n, o) for o in others + seen):
                 reason = "near-copy of another sentence"
             else:
                 seen.append(n)
