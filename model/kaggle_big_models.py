@@ -43,6 +43,8 @@ def sh(cmd):
 
 sh(f"rm -rf repo && git clone -q --depth 1 -b {BRANCH} https://github.com/felixstuart/Megablunder-Prediction-Model.git repo")
 sh("rm -rf problem_creator && git clone -q --depth 1 https://github.com/isaacwu2000/Megablunder-Problem-Creator problem_creator")
+# Kaggle's preinstalled diffusers doesn't match its huggingface_hub and breaks optimum's ONNX exporter
+sh("pip uninstall -q -y diffusers")
 sh("pip install -q spacy lemminflect 'optimum[onnxruntime]' onnx onnx_ir")
 sh("python -m spacy download en_core_web_sm -q")
 
@@ -127,33 +129,36 @@ for name, (model_id, lr, batch) in MODELS.items():
     torch.cuda.empty_cache()
 
     # ONNX export + 8-bit (same as the website uses for ELECTRA)
-    onnx_out = f"{W}/onnx_{name}"
-    sh(f"python repo/model/export_onnx.py --model {out}/model --tokenizer {out}/tokenizer --out {onnx_out}")
-    fp32 = f"{onnx_out}/onnx/model.onnx"
-    q8 = f"{onnx_out}/onnx/model_quantized.onnx"
-
-    # 4-bit matrix weights, then 8-bit for the embedding table (the biggest single tensor in DeBERTa-v3)
-    q4 = f"{onnx_out}/onnx/model_q4.onnx"
-    tmp4 = f"{onnx_out}/onnx/tmp_q4.onnx"
     try:
-        from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
-        logging.getLogger("onnxruntime.quantization.matmul_nbits_quantizer").setLevel(logging.WARNING)
-        quant = MatMulNBitsQuantizer(onnx.load(fp32), block_size=32, is_symmetric=True)
-        quant.process()
-        quant.model.save_model_to_file(tmp4, use_external_data_format=False)
-        quantize_dynamic(tmp4, q4, op_types_to_quantize=["Gather"], weight_type=QuantType.QUInt8)
-        os.remove(tmp4)
-    except Exception as e:  # keep going with the 8-bit model if 4-bit isn't supported
-        print("4-bit quantization failed:", e)
+        onnx_out = f"{W}/onnx_{name}"
+        sh(f"python repo/model/export_onnx.py --model {out}/model --tokenizer {out}/tokenizer --out {onnx_out}")
+        fp32 = f"{onnx_out}/onnx/model.onnx"
+        q8 = f"{onnx_out}/onnx/model_quantized.onnx"
 
-    tok = AutoTokenizer.from_pretrained(onnx_out)
-    id2label = {int(k): v for k, v in json.load(open(f"{onnx_out}/config.json"))["id2label"].items()}
-    for tag, path in [("onnx_fp32", fp32), ("onnx_q8", q8), ("onnx_q4", q4)]:
-        if os.path.exists(path):
-            row[tag] = {"mb": mb(path),
-                        "test": scores(test_gold, onnx_predict(path, tok, test_texts, id2label), labels),
-                        "hard": scores(hard_gold, onnx_predict(path, tok, hard_texts, id2label), labels)}
-    os.remove(fp32)  # too big to keep around; the compressed copies are what a browser would use
+        # 4-bit matrix weights, then 8-bit for the embedding table (the biggest single tensor in DeBERTa-v3)
+        q4 = f"{onnx_out}/onnx/model_q4.onnx"
+        tmp4 = f"{onnx_out}/onnx/tmp_q4.onnx"
+        try:
+            from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
+            logging.getLogger("onnxruntime.quantization.matmul_nbits_quantizer").setLevel(logging.WARNING)
+            quant = MatMulNBitsQuantizer(onnx.load(fp32), block_size=32, is_symmetric=True)
+            quant.process()
+            quant.model.save_model_to_file(tmp4, use_external_data_format=False)
+            quantize_dynamic(tmp4, q4, op_types_to_quantize=["Gather"], weight_type=QuantType.QUInt8)
+            os.remove(tmp4)
+        except Exception as e:  # keep going with the 8-bit model if 4-bit isn't supported
+            print("4-bit quantization failed:", e)
+
+        tok = AutoTokenizer.from_pretrained(onnx_out)
+        id2label = {int(k): v for k, v in json.load(open(f"{onnx_out}/config.json"))["id2label"].items()}
+        for tag, path in [("onnx_fp32", fp32), ("onnx_q8", q8), ("onnx_q4", q4)]:
+            if os.path.exists(path):
+                row[tag] = {"mb": mb(path),
+                            "test": scores(test_gold, onnx_predict(path, tok, test_texts, id2label), labels),
+                            "hard": scores(hard_gold, onnx_predict(path, tok, hard_texts, id2label), labels)}
+        os.remove(fp32)  # too big to keep around; the compressed copies are what a browser would use
+    except Exception as e:  # keep the PyTorch scores and move on to the next model
+        print(f"ONNX export of {name} failed:", e, flush=True)
     row["_out"], row["_split"] = out, split
 
     results.append(row)
@@ -264,6 +269,7 @@ def train_student(name, distil):
     os.remove(f"{onnx_out}/onnx/model.onnx")
     q8 = f"{onnx_out}/onnx/model_quantized.onnx"
     tok = AutoTokenizer.from_pretrained(onnx_out)
+    id2label = {int(k): v for k, v in json.load(open(f"{onnx_out}/config.json"))["id2label"].items()}
     test_texts, test_gold = list(S["real_test"]["text"]), list(S["real_test"]["label"])
     hard_texts, hard_gold = list(S["hard_texts"]), list(S["hard_gold"])
     row = {"run": f"electra_small_{name}", "onnx_q8": {
