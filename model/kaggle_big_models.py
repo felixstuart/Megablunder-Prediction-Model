@@ -31,7 +31,8 @@ BRANCH = "claude/sleepy-mayer-y3y807"
 MODELS = {
     # name: (Hugging Face id, learning rate, batch size)
     "deberta_base": ("microsoft/deberta-v3-base", 2e-5, 16),
-    "deberta_large": ("microsoft/deberta-v3-large", 1e-5, 16),
+    # 16 per GPU ran out of memory on Kaggle's T4s
+    "deberta_large": ("microsoft/deberta-v3-large", 1e-5, 4),
 }
 W = "/kaggle/working"
 
@@ -105,9 +106,18 @@ for name, (model_id, lr, batch) in MODELS.items():
     ns.update(REAL_DATA=REAL, MODEL_NAME=model_id, LEARNING_RATE=lr, BATCH_SIZE=batch, EPOCHS=5, PATIENCE=2,
               SYNTHETIC_DATA=[f"{W}/synthetic.csv", f"{W}/problem_creator.csv"])
     print(f"\n{'=' * 70}\n{name}\n{'=' * 70}", flush=True)
-    for src in CELLS[1:]:
-        exec(src.replace('"../exports/model"', repr(out + "/model"))
-                .replace('"../exports/tokenizer"', repr(out + "/tokenizer")), ns)
+    try:
+        for src in CELLS[1:]:
+            exec(src.replace('"../exports/model"', repr(out + "/model"))
+                    .replace('"../exports/tokenizer"', repr(out + "/tokenizer")), ns)
+    except Exception as e:  # e.g. out of GPU memory: skip this model, keep the others and the distillation
+        print(f"Training {name} failed:", e, flush=True)
+        for d in glob.glob("megablunders-v2*"):
+            shutil.rmtree(d, ignore_errors=True)
+        del ns
+        gc.collect()
+        torch.cuda.empty_cache()
+        continue
 
     labels = ns["LABELS"]
     split = {k: ns[k] for k in ("real_train", "real_val", "real_test", "hard_texts", "hard_gold", "LABELS",
