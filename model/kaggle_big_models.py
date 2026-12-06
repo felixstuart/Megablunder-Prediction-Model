@@ -43,7 +43,7 @@ def sh(cmd):
 
 sh(f"rm -rf repo && git clone -q --depth 1 -b {BRANCH} https://github.com/felixstuart/Megablunder-Prediction-Model.git repo")
 sh("rm -rf problem_creator && git clone -q --depth 1 https://github.com/isaacwu2000/Megablunder-Problem-Creator problem_creator")
-sh("pip install -q spacy lemminflect 'optimum[onnxruntime]' onnx")
+sh("pip install -q spacy lemminflect 'optimum[onnxruntime]' onnx onnx_ir")
 sh("python -m spacy download en_core_web_sm -q")
 
 import pandas as pd  # noqa: E402
@@ -61,11 +61,11 @@ _big.groupby("label", group_keys=False).apply(lambda g: g.sample(min(len(g), 100
 sh(f"python repo/data_gen/problem_creator.py --input problem_creator/problems/all_problems.csv "
    f"--out {W}/problem_creator.csv --exclude {REAL}")
 
+import logging  # noqa: E402
 import numpy as np  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 import torch  # noqa: E402
 from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
-from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer  # noqa: E402
 import onnx  # noqa: E402
 from sklearn.metrics import accuracy_score, f1_score  # noqa: E402
 from transformers import AutoTokenizer  # noqa: E402
@@ -136,6 +136,8 @@ for name, (model_id, lr, batch) in MODELS.items():
     q4 = f"{onnx_out}/onnx/model_q4.onnx"
     tmp4 = f"{onnx_out}/onnx/tmp_q4.onnx"
     try:
+        from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
+        logging.getLogger("onnxruntime.quantization.matmul_nbits_quantizer").setLevel(logging.WARNING)
         quant = MatMulNBitsQuantizer(onnx.load(fp32), block_size=32, is_symmetric=True)
         quant.process()
         quant.model.save_model_to_file(tmp4, use_external_data_format=False)
