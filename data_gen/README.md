@@ -69,6 +69,18 @@ python problem_creator.py --input pc/problems/all_problems.csv --out problem_cre
 
 The questions aren't copied into this repository, because that repo has no license. Answer (A) means "no error in the underlined parts", so a few `NONE` rows have an error somewhere that wasn't underlined. Those rows get the rule `pc_none`, and putting it in `DROP_RULES` removes them.
 
+## Reworded copies of the real sentences
+
+`augment.py` makes a third kind of training data: copies of the real sentences with a few words changed. A masked language model (RoBERTa) suggests replacements for blanked-out words, so "By dredging the beds with giant scoops, the local oyster population..." can become "By dredging the beds with large scoops, the European oyster population...". The error stays, so the copy keeps the original's label, and it has the same style as the real data.
+
+To keep the error intact, it only replaces nouns and adjectives, never names, and only with a word of the same form (a singular noun stays singular). For dangling and misplaced modifiers it only replaces adjectives, because changing a noun can fix the error: in "Walking down the street, the dog was barking", swapping "dog" for "man" makes the sentence correct.
+
+```bash
+python augment.py --input ../megablunders.csv --out augmented.csv --per-sentence 5
+```
+
+Each row records the sentence it came from. Set `AUGMENTED_DATA = "augmented.csv"` in `model_v2.ipynb`, and training uses only the copies of sentences in its training split, so no reworded test sentence ends up in training. A wrong label in the real data is copied too, so it helps to check those labels first.
+
 ## Checking the output
 
 `--review review.csv` writes up to 15 random rows per rule with an empty `ok` column. Fill in `y`/`n`. A rule that gets many `n`s goes into `DROP_RULES` in `model/model_v2.ipynb`, which removes all of its rows without regenerating.
