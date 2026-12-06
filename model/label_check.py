@@ -21,6 +21,10 @@ the list:
     python label_check.py --input ../megablunders.csv --extra llm.csv --steps 350
     python label_check.py --input ../megablunders.csv --train-fraction 0.5 --steps 350
 
+If the input has a `group` column, sentences that share a group (such as a
+sentence and a reworded copy of it) are always in the same part, so the model
+is never tested on a near-copy of something it trained on.
+
 Extra data is only ever trained on, never scored. Rows with an `original`
 column (from data_gen/augment.py) are used only when their original sentence
 is in the training parts.
@@ -32,7 +36,7 @@ import pandas as pd
 import torch
 from datasets import Dataset
 from sklearn.metrics import f1_score
-from sklearn.model_selection import StratifiedKFold, train_test_split
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, train_test_split
 from transformers import (AutoModelForSequenceClassification, AutoTokenizer, DataCollatorWithPadding,
                           Trainer, TrainingArguments, set_seed)
 
@@ -58,7 +62,8 @@ def main():
                     help="list sentences whose label gets at most this probability")
     args = ap.parse_args()
 
-    real = pd.read_csv(args.input)[["text", "label"]].dropna()
+    real = pd.read_csv(args.input)
+    real = real[["text", "label"] + (["group"] if "group" in real.columns else [])].dropna(subset=["text", "label"])
     real["text"] = real["text"].astype(str).str.strip()
     real["label"] = real["label"].astype(str).str.strip().str.upper()
     real = real.drop_duplicates("text").reset_index(drop=True)
@@ -90,8 +95,11 @@ def main():
 
     probs = np.zeros((len(real), len(LABELS)))
     for rep in range(args.repeats):
-        folds = StratifiedKFold(5, shuffle=True, random_state=rep)
-        for fold, (tr, te) in enumerate(folds.split(real, y)):
+        if "group" in real.columns:  # sentences in one group (e.g. a sentence and its rewrite) stay together
+            folds = StratifiedGroupKFold(5, shuffle=True, random_state=rep).split(real, y, real["group"])
+        else:
+            folds = StratifiedKFold(5, shuffle=True, random_state=rep).split(real, y)
+        for fold, (tr, te) in enumerate(folds):
             print(f"split {rep + 1}/{args.repeats}, part {fold + 1}/5", flush=True)
             set_seed(rep * 10 + fold)
             model = AutoModelForSequenceClassification.from_pretrained(args.model, num_labels=len(LABELS))
