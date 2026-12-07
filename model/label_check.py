@@ -10,7 +10,9 @@ label, or a sentence that is just hard: you decide which.
     python label_check.py --input ../megablunders.csv --out label_check.csv
 
 The CSV is sorted with the strongest doubts first. Takes about 20 minutes on a
-laptop CPU with the default model (ELECTRA-small).
+laptop CPU with the default model (ELECTRA-small). On a GPU it trains in
+16-bit; to compare step counts with a CPU run, use one GPU
+(CUDA_VISIBLE_DEVICES=0), since the batch is 8 per device.
 
 The held-out accuracy it prints is also a steadier measure than the notebook's
 cross-validation, because every model trains on all of its 4 parts (the
@@ -107,7 +109,7 @@ def main():
             steps = args.steps or args.epochs * -(-len(train) // 8)
             targs = TrainingArguments(output_dir="label-check-tmp", max_steps=steps,
                                       learning_rate=args.lr, per_device_train_batch_size=8, weight_decay=0.01,
-                                      warmup_steps=int(0.1 * steps),
+                                      warmup_steps=int(0.1 * steps), fp16=torch.cuda.is_available(),
                                       save_strategy="no", report_to="none", logging_strategy="no",
                                       seed=rep * 10 + fold)
             trainer = Trainer(model=model, args=targs, train_dataset=train, data_collator=collator)
