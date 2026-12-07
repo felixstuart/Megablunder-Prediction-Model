@@ -104,7 +104,7 @@ def main():
         for fold, (tr, te) in enumerate(folds):
             print(f"split {rep + 1}/{args.repeats}, part {fold + 1}/5", flush=True)
             set_seed(rep * 10 + fold)
-            model = AutoModelForSequenceClassification.from_pretrained(args.model, num_labels=len(LABELS))
+            model = AutoModelForSequenceClassification.from_pretrained(args.model, num_labels=len(LABELS)).float()
             train = training_set(tr, rep * 10 + fold)
             steps = args.steps or args.epochs * -(-len(train) // 8)
             targs = TrainingArguments(output_dir="label-check-tmp", max_steps=steps,
