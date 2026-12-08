@@ -19,8 +19,7 @@ BRANCH = "claude/sleepy-mayer-y3y807"
 STEPS = 1500
 RUNS = {
     # name: (Hugging Face id, learning rate, extra files by name prefix)
-    "deberta_base_2e-5": ("microsoft/deberta-v3-base", 2e-5, ("llm", "pc")),
-    "deberta_base_2e-5_tgt": ("microsoft/deberta-v3-base", 2e-5, ("llm", "tgt", "pc")),
+    "deberta_large_1e-5_tgt": ("microsoft/deberta-v3-large", 1e-5, ("llm", "tgt", "pc")),
 }
 
 
