@@ -10,7 +10,9 @@ A sentence is dropped when:
 - the correction changes words far from the marked error (so the error is
   probably somewhere else, or the sentence has two), or rewrites more than
   half of the sentence
-- for a misplaced modifier, the correction does more than move words; for a
+- for a misplaced modifier, the correction does more than move words (a
+  relative clause after the wrong noun is labelled PR, and may also be fixed
+  by only moving words); for a
   dangling modifier, it changes the dangling phrase (the fix belongs in the
   main clause)
 - it is a near-copy of a real or hard-set sentence, or of another generated one
@@ -70,11 +72,15 @@ def check(row):
     if label == "DM":
         # fixed by rewriting the main clause: the dangling phrase itself stays
         return None if error in fixed else "DM correction changes the dangling phrase"
+    # fixed by moving the modifier: the same words, give or take two, in another order
+    wa = Counter(w.lower() for w in a if w.isalnum())
+    wb = Counter(w.lower() for w in b if w.isalnum())
+    moved = sum(((wa - wb) + (wb - wa)).values()) <= 2
     if label == "MM":
-        # fixed by moving the modifier: the same words, give or take two, in another order
-        wa = Counter(w.lower() for w in a if w.isalnum())
-        wb = Counter(w.lower() for w in b if w.isalnum())
-        return None if sum(((wa - wb) + (wb - wa)).values()) <= 2 else "MM correction does more than move words"
+        return None if moved else "MM correction does more than move words"
+    if label == "PR" and moved:
+        # a relative clause after the wrong noun (PR here) is fixed by moving it
+        return None
     ops = [op for op in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes() if op[0] != "equal"]
     changed = sum(max(i2 - i1, j2 - j1) for _, i1, i2, j1, j2 in ops)
     if changed > 0.5 * len(a):
