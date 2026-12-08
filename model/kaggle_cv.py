@@ -19,7 +19,7 @@ STEPS = 1500
 RUNS = {
     # name: (Hugging Face id, learning rate)
     "deberta_base_2e-5": ("microsoft/deberta-v3-base", 2e-5),
-    "deberta_base_3e-5": ("microsoft/deberta-v3-base", 3e-5),
+    "deberta_large_1e-5": ("microsoft/deberta-v3-large", 1e-5),
 }
 
 
