@@ -4,7 +4,7 @@ A Kaggle script (GPU and internet on). Its input is a dataset (or the folder
 /kaggle/working/data, for data packed into the script) holding:
 - the real sentences with a `group` column (real.csv)
 - the checked generated sentences (llm*.csv), targeted ones for the classes
-  the model gets wrong (tgt*.csv) and Isaac's converted questions (pc.csv)
+  the model gets wrong, correct ones included (tgt*.csv), and Isaac's converted questions (pc.csv)
 
 It runs model/label_check.py for each setting below: 5-fold held-out accuracy
 on the real sentences, averaged over 2 splits, with a sentence and its rewrite
@@ -19,7 +19,7 @@ BRANCH = "claude/sleepy-mayer-y3y807"
 STEPS = 1500
 RUNS = {
     # name: (Hugging Face id, learning rate, extra files by name prefix)
-    "deberta_large_1e-5_tgt": ("microsoft/deberta-v3-large", 1e-5, ("llm", "tgt", "pc")),
+    "deberta_large_1e-5_tgt_none": ("microsoft/deberta-v3-large", 1e-5, ("llm", "tgt", "pc")),
 }
 
 
