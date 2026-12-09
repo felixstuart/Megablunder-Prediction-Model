@@ -11,20 +11,38 @@ them together, exports the model to ONNX, and makes an 8-bit quantized copy
       onnx/model_quantized.onnx   <- what the website downloads
 
 Usage:
-    pip install "optimum[onnxruntime]"
+    pip install onnx onnxruntime
     python export_onnx.py --model ../exports/model --tokenizer ../exports/tokenizer --out megablunders-onnx
 
 Optionally upload it to the Hugging Face Hub (needs `huggingface-cli login`):
     python export_onnx.py ... --push your-name/megablunders
 """
 import argparse
-import shutil
-import tempfile
 from pathlib import Path
 
+import torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
-from optimum.exporters.onnx import main_export
-from transformers import AutoConfig, AutoTokenizer
+from transformers import AutoConfig, AutoModelForSequenceClassification, AutoTokenizer
+
+
+def export(model_dir, tokenizer, path):
+    """Export a text classifier to ONNX with the input and output names Transformers.js expects."""
+    model = AutoModelForSequenceClassification.from_pretrained(model_dir, dtype=torch.float32).eval()
+    enc = tokenizer("An example sentence to trace the model with.", return_tensors="pt")
+    names = [n for n in ("input_ids", "attention_mask", "token_type_ids") if n in enc]
+    dynamic = {n: {0: "batch_size", 1: "sequence_length"} for n in names}
+    dynamic["logits"] = {0: "batch_size"}
+
+    class Wrapper(torch.nn.Module):  # positional inputs in a fixed order, logits out
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, *inputs):
+            return self.m(**dict(zip(names, inputs))).logits
+
+    torch.onnx.export(Wrapper(model), tuple(enc[n] for n in names), str(path), input_names=names,
+                      output_names=["logits"], dynamic_axes=dynamic, opset_version=18, dynamo=False)
 
 
 def main():
@@ -42,15 +60,10 @@ def main():
     config = AutoConfig.from_pretrained(args.model)
     assert not str(config.id2label[0]).startswith("LABEL_"), "the model has no label names; retrain with model_v2.ipynb"
 
-    with tempfile.TemporaryDirectory() as tmp:
-        # one folder with both model and tokenizer, as the exporter expects
-        shutil.copytree(args.model, tmp, dirs_exist_ok=True)
-        AutoTokenizer.from_pretrained(args.tokenizer or args.model).save_pretrained(tmp)
-        main_export(tmp, output=tmp + "/onnx", task="text-classification", opset=18)
-        shutil.copy(tmp + "/onnx/model.onnx", onnx_dir / "model.onnx")
-        for f in Path(tmp, "onnx").iterdir():
-            if f.suffix == ".json" or f.name.endswith(".model") or f.name == "vocab.txt":
-                shutil.copy(f, out / f.name)
+    tok = AutoTokenizer.from_pretrained(args.tokenizer or args.model)
+    tok.save_pretrained(out)  # tokenizer.json and friends, which Transformers.js reads
+    config.save_pretrained(out)
+    export(args.model, tok, onnx_dir / "model.onnx")
 
     quantize_dynamic(onnx_dir / "model.onnx", onnx_dir / "model_quantized.onnx", weight_type=QuantType.QUInt8)
     for f in sorted(out.rglob("*")):
