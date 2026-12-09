@@ -27,4 +27,4 @@ python deploy_space.py felixstuart/megablunders
 
 `dist/` also works on any static host, such as GitHub Pages.
 
-To bundle the model into the site itself (no Hugging Face download), put it in `public/models/felixstuart/megablunders/` and build with `VITE_LOCAL_MODEL=1 npm run build`. For a host that won't serve `.onnx` files (such as a Claude artifact), also store `onnx/model_quantized.onnx` as base64 in `onnx/model_quantized.onnx.b64.txt` and add `VITE_MODEL_AS_TEXT=1`.
+To bundle the model into the site itself (no Hugging Face download), put it in `public/models/felixstuart/megablunders/` and build with `VITE_LOCAL_MODEL=1 npm run build`. For a host that won't serve `.onnx` files (such as a Claude artifact), also store `onnx/model_quantized.onnx` as base64 text, in `onnx/model_quantized.onnx.b64.txt` or split into parts `onnx/model_quantized.onnx.b64.0.txt`, `.1.txt`, ... (each a multiple of 4 characters, under the host's file-size limit), and add `VITE_MODEL_AS_TEXT=1`.

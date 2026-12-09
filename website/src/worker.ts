@@ -20,16 +20,31 @@ if (import.meta.env.VITE_LOCAL_MODEL) {
   env.remotePathTemplate = "{model}/";
 }
 
-// VITE_MODEL_AS_TEXT=1 reads each .onnx file from <name>.onnx.b64.txt (base64) instead, for
-// hosts that refuse to serve .onnx files, such as a Claude artifact
+// VITE_MODEL_AS_TEXT=1 reads each .onnx file as base64 text instead, for hosts that refuse
+// to serve .onnx files or large files, such as a Claude artifact: from <name>.onnx.b64.0.txt,
+// <name>.onnx.b64.1.txt, ... (each part decodes on its own), or from one <name>.onnx.b64.txt
 if (import.meta.env.VITE_MODEL_AS_TEXT) {
   const plainFetch = env.fetch;
+  const decode = (text: string) => Uint8Array.from(atob(text.trim()), (c) => c.charCodeAt(0));
   env.fetch = async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     if (!url.split("?")[0].endsWith(".onnx")) return plainFetch(input, init);
-    const res = await plainFetch(url.replace(/\.onnx(\?|$)/, ".onnx.b64.txt$1"), init);
-    if (!res.ok) return res;
-    const bytes = Uint8Array.from(atob((await res.text()).trim()), (c) => c.charCodeAt(0));
+    // a size check before the download (used only for the progress bar): skip it rather than fetch every part twice
+    if (init?.method && init.method !== "GET") return new Response(null, { status: 404 });
+    const part = (n: string) => url.replace(/\.onnx(\?|$)/, `.onnx.b64${n}.txt$1`);
+    const parts: Uint8Array[] = [];
+    for (let i = 0; ; i++) {
+      const res = await plainFetch(part(`.${i}`), init);
+      if (!res.ok) break;
+      parts.push(decode(await res.text()));
+    }
+    if (!parts.length) {
+      const res = await plainFetch(part(""), init);
+      if (!res.ok) return res;
+      parts.push(decode(await res.text()));
+    }
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (bytes.set(p, at), at + p.length), 0);
     return new Response(bytes, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(bytes.length) } });
   };
 }
