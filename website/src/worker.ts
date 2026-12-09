@@ -14,8 +14,24 @@ const MODEL_ID = import.meta.env.VITE_MODEL_ID || "felixstuart/megablunders";
 // model has (e.g. tokenizer.json) on a Hub-like server.
 if (import.meta.env.VITE_LOCAL_MODEL) {
   env.allowLocalModels = false;
-  env.remoteHost = new URL(`${import.meta.env.BASE_URL}models/`, self.location.origin).href;
+  // relative to this worker's file (src/ in development, assets/ in a build), so the
+  // site also works when it is served from a sub-folder
+  env.remoteHost = new URL("../models/", import.meta.url).href;
   env.remotePathTemplate = "{model}/";
+}
+
+// VITE_MODEL_AS_TEXT=1 reads each .onnx file from <name>.onnx.b64.txt (base64) instead, for
+// hosts that refuse to serve .onnx files, such as a Claude artifact
+if (import.meta.env.VITE_MODEL_AS_TEXT) {
+  const plainFetch = env.fetch;
+  env.fetch = async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (!url.split("?")[0].endsWith(".onnx")) return plainFetch(input, init);
+    const res = await plainFetch(url.replace(/\.onnx(\?|$)/, ".onnx.b64.txt$1"), init);
+    if (!res.ok) return res;
+    const bytes = Uint8Array.from(atob((await res.text()).trim()), (c) => c.charCodeAt(0));
+    return new Response(bytes, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(bytes.length) } });
+  };
 }
 
 if (env.backends.onnx.wasm) {
