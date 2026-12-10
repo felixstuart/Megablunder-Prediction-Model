@@ -80,17 +80,31 @@ function App() {
     if (ready) inputRef.current?.focus();
   }, [ready]);
 
-  const animateCircle = (newColorClass: string) => {
-    setTargetColor(newColorClass); // apply new color class to circle immediately
-    return controls
-      .start({
-        scale: 1,
-        transition: { type: "spring", bounce: 0.5, duration: 1.5 },
-      }) // circle expands
-      .then(() => {
-        setBgColor(newColorClass); // update container bg color after circle fully expanded
-        return controls.start({ scale: 0, transition: { duration: 0.3 } }); // circle shrinks back
-      });
+  // One colour change at a time: the circle spreads in the new colour, which then becomes the
+  // background. A result that arrives mid-spread waits for it to finish, rather than
+  // restarting it (which made the page jitter while typing), and a result in the colour
+  // already showing changes nothing.
+  const wanted = useRef("bg-sky-600");
+  const showing = useRef("bg-sky-600");
+  const spreading = useRef(false);
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+
+  const animateCircle = async (newColorClass: string) => {
+    wanted.current = newColorClass;
+    if (spreading.current) return;
+    spreading.current = true;
+    while (wanted.current !== showing.current) {
+      const color = wanted.current;
+      setTargetColor(color); // the circle is at scale 0, so its colour can change unseen
+      await nextFrame();
+      await controls.start({ scale: 1, transition: { type: "spring", bounce: 0.15, duration: 0.8 } });
+      setBgColor(color);
+      showing.current = color;
+      await nextFrame(); // let the new background paint before the circle goes, so nothing flashes
+      await nextFrame();
+      controls.set({ scale: 0 });
+    }
+    spreading.current = false;
   };
 
   useEffect(() => {
@@ -136,7 +150,7 @@ function App() {
       <motion.div
         initial={{ opacity: 1, scale: 0 }}
         animate={controls}
-        className={`fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-0 w-[200vmax] h-[200vmax] rounded-full ${targetColor}`}
+        className={`fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-0 w-[200vmax] h-[200vmax] rounded-full will-change-transform ${targetColor}`}
       />
       <AnimatePresence>
         {!ready && <Loader progress={progress} error={loadError} />}
