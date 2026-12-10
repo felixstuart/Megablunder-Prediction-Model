@@ -24,6 +24,13 @@ tokenizer = AutoTokenizer.from_pretrained("./exports/tokenizer")
 
 label_list = ["AGREE", "DM", "MM", "ROS", "PR", "PAR", "FRAG", "CASE", "NONE"]
 
+# Models exported by model_v2.ipynb store their label names in the config;
+# older exports only have LABEL_0..LABEL_8, so fall back to the list above.
+id2label = model.config.id2label
+if not all(label in label_list for label in id2label.values()):
+    id2label = dict(enumerate(label_list))
+model.eval()
+
 
 @app.get("/")
 async def root():
@@ -41,5 +48,5 @@ async def classify(sentence: Sentence):
         output = model(**inputs)
     logits = output.logits
     prediction = logits.argmax(dim=1).tolist()
-    predicted_label = label_list[prediction[0]]
+    predicted_label = id2label[prediction[0]]
     return {"classification": predicted_label}

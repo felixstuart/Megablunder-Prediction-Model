@@ -8,10 +8,13 @@ Try it live: [DeBERTa-xsmall (more accurate)](https://felixstuart.github.io/Mega
 
 My high school teaches a set of eight grammatical errors known as Megablunders: pronoun reference (PR), sentence fragments (FRAG), pronoun case (CASE), dangling modifiers (DM), misplaced modifiers (MM), agreement (AGREE: subject–verb and pronoun–antecedent), run-on sentences (ROS), and parallelism (PAR). The classifier names the Megablunder in a sentence, or says it has none (NONE).
 
-This repository contains:
-- The training code (in /model): an ensemble of three fine-tuned DeBERTa-v3-large models, distilled into small models that run in the browser
-- A Vite app (in /website) that runs the small model in your browser
-- A Gradio app (in /space) for the full-size ensemble, and a FastAPI service (in /server)
+This repository contains: 
+- A fine-tuned BERT model (in /model) capable of identifying these 9 errors
+  - `model.ipynb` is the original version; `model_v2.ipynb` switches to DeBERTa-v3, fixes overfitting, and evaluates on a held-out test set
+  - `kaggle_run_all.ipynb` runs everything on Kaggle in one go: generates synthetic data from Wikipedia, converts the Problem Creator questions, trains v2 with and without each, and compares the runs
+- A synthetic data generator (in /data_gen) that inserts each Megablunder into correct sentences using rules based on a dependency parse, and a converter that turns questions from [Isaac Wu's Megablunder Problem Creator](https://github.com/isaacwu2000/Megablunder-Problem-Creator) into extra training sentences
+- A simple FastAPI service (in /server) that allows the model to return predictions
+- A Vite app (in /website) that provides a UI for which the model can be accessed
 
 The model was trained on 154 real sentences, about 3,800 generated sentences, and 560 converted questions from Isaac Wu's problem creator. After each training run, I looked at the sentences the model got wrong and added generated sentences targeting those weak areas.
 
